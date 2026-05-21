@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Publication Metadata Extractor</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+<style>
+:root {
+  --bg:#f4f3ef;--surface:#fff;--border:rgba(0,0,0,0.09);--border-strong:rgba(0,0,0,0.16);
+  --text:#1c1c1a;--text-muted:#6e6e6a;--accent:#185FA5;--accent-light:#eaf2fb;--accent-dark:#0C447C;
+  --header-bg:#0C447C;--header-text:#B5D4F4;--row-alt:#faf9f6;
+  --success:#0F6E56;--success-light:#E1F5EE;--warn:#854F0B;--warn-light:#FAEEDA;
+  --error:#A32D2D;--error-light:#FCEBEB;--radius:10px;
+}
+@media(prefers-color-scheme:dark){
+  :root{--bg:#1a1a18;--surface:#222220;--border:rgba(255,255,255,0.07);--border-strong:rgba(255,255,255,0.13);
+  --text:#e6e4dd;--text-muted:#97968f;--accent:#85B7EB;--accent-light:#042C5315;--accent-dark:#B5D4F4;
+  --header-bg:#042C53;--header-text:#85B7EB;--row-alt:#1e1e1c;
+  --success-light:#04342C20;--warn-light:#41240220;--error-light:#50131320;}
+}
+*{box-sizing:border-box;margin:0;padding:0;}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,sans-serif;min-height:100vh;padding:1.5rem 1rem 4rem;}
+.page-header{max-width:1200px;margin:0 auto 1.2rem;}
+.page-header h1{font-size:1.4rem;font-weight:600;letter-spacing:-0.02em;}
+.page-header p{font-size:0.82rem;color:var(--text-muted);margin-top:0.2rem;}
+
+/* Stats bar */
+.stats-bar{max-width:1200px;margin:0 auto 1rem;display:flex;gap:0.6rem;flex-wrap:wrap;}
+.stat-card{background:var(--surface);border:0.5px solid var(--border-strong);border-radius:8px;padding:0.5rem 1rem;min-width:110px;text-align:center;}
+.stat-card .val{font-size:1.3rem;font-weight:600;line-height:1.2;}
+.stat-card .lbl{font-size:0.7rem;color:var(--text-muted);margin-top:2px;}
+.stat-total .val{color:var(--accent-dark);}
+.stat-done .val{color:var(--success);}
+.stat-pending .val{color:var(--warn);}
+.stat-error .val{color:var(--error);}
+
+/* Drop zone */
+.drop-zone{max-width:1200px;margin:0 auto 1rem;border:1.5px dashed var(--border-strong);border-radius:var(--radius);background:var(--surface);padding:1.6rem 2rem;text-align:center;cursor:pointer;transition:border-color 0.2s,background 0.2s;position:relative;}
+.drop-zone:hover,.drop-zone.drag-over{border-color:var(--accent);background:var(--accent-light);}
+.drop-zone input[type="file"]{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;}
+.drop-zone p{font-size:0.9rem;color:var(--text-muted);}
+.drop-zone strong{color:var(--accent-dark);}
+
+/* Batch settings */
+.settings-row{max-width:1200px;margin:0 auto 1rem;display:flex;gap:1rem;align-items:center;flex-wrap:wrap;font-size:0.82rem;color:var(--text-muted);}
+.settings-row label{display:flex;align-items:center;gap:0.4rem;}
+.settings-row select,.settings-row input[type=number]{padding:0.3rem 0.5rem;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text);font-size:0.82rem;}
+
+/* Toolbar */
+.toolbar{max-width:1200px;margin:0 auto 1rem;display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;}
+.btn{padding:0.42rem 1rem;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text);font-size:0.82rem;cursor:pointer;transition:background 0.15s;white-space:nowrap;}
+.btn:hover{background:var(--accent-light);color:var(--accent-dark);border-color:var(--accent);}
+.btn:disabled{opacity:0.45;cursor:not-allowed;}
+.btn.primary{background:var(--accent);color:#fff;border-color:var(--accent);}
+.btn.primary:hover:not(:disabled){background:var(--accent-dark);}
+.btn.danger{background:var(--error-light);color:var(--error);border-color:var(--error);}
+.btn.danger:hover{background:var(--error);color:#fff;}
+
+/* Progress */
+.progress-wrap{max-width:1200px;margin:0 auto 0.5rem;}
+.progress-track{background:var(--border);border-radius:4px;height:7px;overflow:hidden;}
+.progress-bar{height:100%;background:var(--accent);border-radius:4px;transition:width 0.3s;}
+.progress-label{font-size:0.78rem;color:var(--text-muted);margin-top:0.3rem;display:flex;justify-content:space-between;}
+
+/* Batch list */
+.batch-section{max-width:1200px;margin:0 auto 1rem;}
+.batch-section summary{cursor:pointer;font-size:0.82rem;color:var(--text-muted);padding:0.3rem 0;user-select:none;}
+.batch-grid{display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.5rem;}
+.batch-chip{font-size:0.72rem;padding:3px 10px;border-radius:20px;border:0.5px solid var(--border-strong);background:var(--surface);}
+.chip-wait{color:var(--warn);}
+.chip-run{color:var(--accent-dark);background:var(--accent-light);}
+.chip-done{color:var(--success);background:var(--success-light);}
+.chip-error{color:var(--error);background:var(--error-light);}
+
+/* Results table */
+.results-wrap{max-width:1200px;margin:0 auto;overflow-x:auto;background:var(--surface);border:0.5px solid var(--border-strong);border-radius:var(--radius);}
+table{border-collapse:collapse;font-size:0.75rem;width:100%;}
+thead tr{background:var(--header-bg);}
+thead th{color:var(--header-text);font-weight:500;font-size:0.67rem;letter-spacing:0.04em;text-transform:uppercase;padding:0.6rem 0.7rem;text-align:left;white-space:nowrap;position:sticky;top:0;z-index:2;}
+tbody tr{border-bottom:0.5px solid var(--border);}
+tbody tr:nth-child(even){background:var(--row-alt);}
+tbody tr:hover{background:var(--accent-light);}
+tbody td{padding:0.5rem 0.7rem;vertical-align:top;line-height:1.4;word-break:break-word;max-width:260px;min-width:70px;}
+td.num{color:var(--text-muted);font-size:0.7rem;text-align:center;min-width:30px;}
+td.file-col{font-size:0.7rem;color:var(--text-muted);}
+td.error-cell{color:var(--error);font-size:0.72rem;}
+
+.empty-state{max-width:1200px;margin:2rem auto;text-align:center;padding:2rem 1rem;color:var(--text-muted);font-size:0.88rem;}
+.save-notice{max-width:1200px;margin:0 auto 0.6rem;font-size:0.75rem;color:var(--success);display:none;}
+</style>
+</head>
+<body>
+
+<div class="page-header">
+  <h1>Publication Metadata Extractor</h1>
+  <p>Batch-process up to 2000 PDFs offline — progress auto-saved in browser, resume anytime</p>
+</div>
+
+<!-- Stats -->
+<div class="stats-bar" id="statsBar" style="display:none;">
+  <div class="stat-card stat-total"><div class="val" id="statTotal">0</div><div class="lbl">Total Files</div></div>
+  <div class="stat-card stat-done"><div class="val" id="statDone">0</div><div class="lbl">Done</div></div>
+  <div class="stat-card stat-pending"><div class="val" id="statPending">0</div><div class="lbl">Pending</div></div>
+  <div class="stat-card stat-error"><div class="val" id="statErrors">0</div><div class="lbl">Errors</div></div>
+  <div class="stat-card"><div class="val" id="statBatches">0</div><div class="lbl">Batches</div></div>
+</div>
+
+<div class="drop-zone" id="dropZone">
+  <input type="file" id="fileInput" accept=".pdf" multiple>
+  <p><strong>Click to choose PDFs</strong> or drag &amp; drop — select all 2000 at once</p>
+  <p style="margin-top:0.3rem;font-size:0.76rem;">PubMed or Web of Science PDF exports · Fully offline after first load</p>
+</div>
+
+<div class="settings-row" id="settingsRow" style="display:none;">
+  <label>Batch size:
+    <select id="batchSize">
+      <option value="50">50 files / batch</option>
+      <option value="100" selected>100 files / batch</option>
+      <option value="200">200 files / batch</option>
+    </select>
+  </label>
+  <span id="batchCalc" style="color:var(--text-muted);"></span>
+</div>
+
+<div class="toolbar" id="toolbar" style="display:none;">
+  <button class="btn primary" id="startBtn" onclick="startProcessing()">▶ Start / Resume</button>
+  <button class="btn" id="pauseBtn" onclick="pauseProcessing()" disabled>⏸ Pause</button>
+  <button class="btn" onclick="exportCSV()">⬇ Export CSV</button>
+  <button class="btn" onclick="exportPartialCSV()">⬇ Export Done Only</button>
+  <button class="btn danger" onclick="clearAll()">✕ Clear All</button>
+  <span id="autoSaveMsg" style="font-size:0.75rem;color:var(--success);display:none;">✓ Progress saved</span>
+</div>
+
+<!-- Progress -->
+<div class="progress-wrap" id="progressWrap" style="display:none;">
+  <div class="progress-track"><div class="progress-bar" id="progressBar" style="width:0%"></div></div>
+  <div class="progress-label">
+    <span id="progressText">0 / 0 files processed</span>
+    <span id="progressEta"></span>
+  </div>
+</div>
+
+<!-- Batch chips -->
+<details class="batch-section" id="batchSection" style="display:none;">
+  <summary>Batch status (click to expand)</summary>
+  <div class="batch-grid" id="batchGrid"></div>
+</details>
+
+<div id="resultsArea"></div>
+<div class="empty-state" id="emptyState">Add PDFs above to get started.</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+
+const STORAGE_KEY = 'pubmed_extractor_v2';
+const COLUMNS = [
+  "PMID","Title","Is Paper Affiliated to Duke-NUS?","Journal name in full (WOS)",
+  "First Author","Corresponding Author","Authorship",
+  "SRP [list in alphabetical order within the cell]",
+  "Publication Status","Year, Month Vol.(Issue): Page","Month",
+  "Collaborating Institutes in Singapore","Collaborating SingHealth Institutes",
+  "International Collaborations (Yes/No)","Joint pub with NUS",
+  "Joint pub with A*STAR","Joint pub with Duke Uni, Durham",
+  "Type","Index in PubMed? (Yes/No)","Index in Web of Science? (Yes/No)",
+  "Remarks","GB Mgt Report","Last Checked Date","Softfile Check","File name",
+  "Formula to check for match of pdf names",
+  "in pubmed reg search","in WoS reg search",
+  "Name of all authors according to authorship order",
+  "Publication DOI","Abbreviated Journal Name"
+];
+
+// State
+let fileMap = {};       // name -> File object (not persisted)
+let state = {           // persisted to localStorage
+  files: [],            // [{name, status:'wait'|'done'|'error', batchIdx}]
+  results: {},          // name -> extracted data object
+  batches: [],          // [{idx, start, end, status}]
+  batchSize: 100,
+};
+
+let isRunning = false;
+let pauseRequested = false;
+let startTimes = {};
+
+// --- Init: load saved state ---
+function loadState() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      state = { ...state, ...parsed };
+    }
+  } catch(e) {}
+}
+function saveState() {
+  try {
+    // Don't save File objects — only metadata
+    const toSave = {
+      files: state.files,
+      results: state.results,
+      batches: state.batches,
+      batchSize: state.batchSize,
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+    flashSaveMsg();
+  } catch(e) {
+    console.warn('Save failed (storage full?):', e);
+  }
+}
+function flashSaveMsg() {
+  const el = document.getElementById('autoSaveMsg');
+  el.style.display = 'inline';
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.display = 'none'; }, 2000);
+}
+
+loadState();
+
+// --- Drop zone ---
+const dropZone = document.getElementById('dropZone');
+const fileInput = document.getElementById('fileInput');
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault(); dropZone.classList.remove('drag-over');
+  addFiles([...e.dataTransfer.files].filter(f => f.type === 'application/pdf'));
+});
+fileInput.addEventListener('change', e => { addFiles([...e.target.files]); fileInput.value = ''; });
+
+function addFiles(files) {
+  let added = 0;
+  files.forEach(f => {
+    if (!state.files.find(x => x.name === f.name)) {
+      state.files.push({ name: f.name, status: 'wait', batchIdx: -1 });
+      fileMap[f.name] = f;
+      added++;
+    } else {
+      // Re-register file object even if already in state (for resume after reload)
+      fileMap[f.name] = f;
+    }
+  });
+  rebuildBatches();
+  saveState();
+  updateUI();
+}
+
+function rebuildBatches() {
+  const sz = parseInt(document.getElementById('batchSize').value) || 100;
+  state.batchSize = sz;
+  const pending = state.files.filter(f => f.status === 'wait' || f.status === 'error');
+  // Only rebuild batches for pending files; keep done batches intact
+  const doneBatches = state.batches.filter(b => b.status === 'done');
+  const newBatches = [];
+  for (let i = 0; i < pending.length; i += sz) {
+    const slice = pending.slice(i, i + sz);
+    newBatches.push({
+      idx: doneBatches.length + newBatches.length,
+      files: slice.map(f => f.name),
+      status: 'wait'
+    });
+  }
+  state.batches = [...doneBatches, ...newBatches];
+  // Assign batchIdx to each pending file
+  state.batches.forEach(b => {
+    if (b.status !== 'done') {
+      b.files.forEach(name => {
+        const f = state.files.find(x => x.name === name);
+        if (f) f.batchIdx = b.idx;
+      });
+    }
+  });
+}
+
+document.getElementById('batchSize').addEventListener('change', () => {
+  rebuildBatches(); saveState(); updateUI();
+});
+
+// --- Processing ---
+async function startProcessing() {
+  if (isRunning) return;
+  isRunning = true; pauseRequested = false;
+  document.getElementById('startBtn').disabled = true;
+  document.getElementById('pauseBtn').disabled = false;
+  document.getElementById('progressWrap').style.display = 'block';
+
+  const pendingBatches = state.batches.filter(b => b.status !== 'done');
+  let batchsDone = state.batches.filter(b => b.status === 'done').length;
+  const totalBatches = state.batches.length;
+
+  for (const batch of pendingBatches) {
+    if (pauseRequested) break;
+    batch.status = 'run';
+    updateBatchChips();
+
+    const pendingFiles = batch.files.filter(name => {
+      const f = state.files.find(x => x.name === name);
+      return f && f.status !== 'done';
+    });
+
+    for (const name of pendingFiles) {
+      if (pauseRequested) break;
+      const fileEntry = state.files.find(x => x.name === name);
+      if (!fileEntry) continue;
+      fileEntry.status = 'run';
+      updateStats();
+
+      const t0 = Date.now();
+      try {
+        const fileObj = fileMap[name];
+        if (!fileObj) throw new Error('File not loaded — please re-add this file');
+        const text = await extractText(fileObj);
+        const data = parseMetadata(text, name);
+        data._error = '';
+        state.results[name] = data;
+        fileEntry.status = 'done';
+      } catch(e) {
+        state.results[name] = { _error: e.message, 'File name': name };
+        fileEntry.status = 'error';
+      }
+
+      // Track timing for ETA
+      startTimes[name] = Date.now() - t0;
+      updateProgress();
+      updateStats();
+
+      // Save after every file
+      saveState();
+    }
+
+    if (!pauseRequested) {
+      batch.status = 'done';
+      batchsDone++;
+    }
+    updateBatchChips();
+    renderResults();
+  }
+
+  isRunning = false;
+  pauseRequested = false;
+  document.getElementById('startBtn').disabled = false;
+  document.getElementById('pauseBtn').disabled = true;
+  saveState();
+  renderResults();
+}
+
+function pauseProcessing() {
+  pauseRequested = true;
+  document.getElementById('pauseBtn').disabled = true;
+}
+
+function updateProgress() {
+  const total = state.files.length;
+  const done = state.files.filter(f => f.status === 'done' || f.status === 'error').length;
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  document.getElementById('progressBar').style.width = pct + '%';
+  document.getElementById('progressText').innerText = `${done} / ${total} files processed (${pct}%)`;
+
+  // ETA
+  const times = Object.values(startTimes);
+  if (times.length > 3) {
+    const avg = times.reduce((a,b) => a+b, 0) / times.length;
+    const remaining = total - done;
+    const etaSec = Math.round((avg * remaining) / 1000);
+    const etaMin = Math.floor(etaSec / 60);
+    const etaSecs = etaSec % 60;
+    document.getElementById('progressEta').innerText =
+      remaining > 0 ? `~${etaMin}m ${etaSecs}s remaining` : 'Complete!';
+  }
+}
+
+function updateStats() {
+  const total = state.files.length;
+  const done = state.files.filter(f => f.status === 'done').length;
+  const errors = state.files.filter(f => f.status === 'error').length;
+  const pending = state.files.filter(f => f.status === 'wait' || f.status === 'run').length;
+  document.getElementById('statTotal').innerText = total;
+  document.getElementById('statDone').innerText = done;
+  document.getElementById('statPending').innerText = pending;
+  document.getElementById('statErrors').innerText = errors;
+  document.getElementById('statBatches').innerText = state.batches.length;
+  document.getElementById('statsBar').style.display = total ? 'flex' : 'none';
+  document.getElementById('settingsRow').style.display = total ? 'flex' : 'none';
+  document.getElementById('toolbar').style.display = total ? 'flex' : 'none';
+  document.getElementById('emptyState').style.display = total ? 'none' : 'block';
+  document.getElementById('batchSection').style.display = total ? 'block' : 'none';
+
+  // batch calc label
+  document.getElementById('batchCalc').innerText =
+    `${state.batches.length} batch${state.batches.length !== 1 ? 'es' : ''} total`;
+}
+
+function updateBatchChips() {
+  const grid = document.getElementById('batchGrid');
+  grid.innerHTML = state.batches.map(b => {
+    const cls = b.status === 'done' ? 'chip-done' : b.status === 'run' ? 'chip-run' : 'chip-wait';
+    return `<span class="batch-chip ${cls}">Batch ${b.idx+1} (${b.files.length} files) — ${b.status}</span>`;
+  }).join('');
+}
+
+function updateUI() {
+  updateStats();
+  updateBatchChips();
+  updateProgress();
+  renderResults();
+}
+
+// --- PDF text extraction ---
+async function extractText(file) {
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  let pages = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const content = await page.getTextContent();
+    const lineMap = {};
+    content.items.forEach(item => {
+      if (!item.str.trim()) return;
+      const y = Math.round(item.transform[5]);
+      if (!lineMap[y]) lineMap[y] = [];
+      lineMap[y].push(item.str);
+    });
+    const ys = Object.keys(lineMap).map(Number).sort((a,b) => b - a);
+    pages.push(ys.map(y => lineMap[y].join(' ')).join('\n'));
+  }
+  return pages.join('\n\n--- PAGE BREAK ---\n\n');
+}
+
+// --- Metadata parsing ---
+function parseMetadata(text, fileName) {
+  const r = {};
+  const find = (patterns) => {
+    for (const p of patterns) {
+      const m = text.match(new RegExp(p, 'i'));
+      if (m) return (m[1]||m[0]).trim();
+    }
+    return '';
+  };
+  const has = (pattern) => new RegExp(pattern, 'i').test(text);
+
+  // PMID
+  r['PMID'] = find(['PMID[:\\s]+([0-9]{5,10})','pubmed\\.ncbi\\.nlm\\.nih\\.gov/([0-9]{5,10})']);
+
+  // DOI
+  r['Publication DOI'] = find(['DOI[:\\s]+(10\\.[^\\s]+)','doi\\.org/(10\\.[^\\s]+)','(10\\.\\d{4,}/[^\\s]+)']).replace(/\.$/, '');
+
+  // Title
+  const pubmedTitle = text.match(/\n([A-Z][^\n]{40,220})\n(?:[A-Z]\s+\w|Affiliations|PMID)/);
+  const titleFallback = text.match(/(?:^|\n)([A-Z][^\n]{30,200})(?:\n|$)/m);
+  r['Title'] = (pubmedTitle ? pubmedTitle[1] : (titleFallback ? titleFallback[1] : '')).trim();
+
+  // Journal full name (WoS CAPS)
+  const journalFull = text.match(/Source\s*\n([A-Z][A-Z &\-]+(?:\s[A-Z]+)+)\n/);
+  r['Journal name in full (WOS)'] = journalFull ? journalFull[1].trim() : '';
+
+  // Abbreviated journal name
+  const abbrevCit = text.match(/([A-Za-z][A-Za-z\s]{3,30})\.\s+\d{4}\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d)/i);
+  r['Abbreviated Journal Name'] = abbrevCit ? abbrevCit[1].trim() : '';
+
+  // Authors from WoS "By" field
+  const byMatch = text.match(/^By\s+(.+?)(?=\nSource|\nAffiliations|\nAbstract|\nDOI)/ms);
+  let authorList = [];
+  if (byMatch) {
+    const wosAuthors = [...byMatch[1].replace(/\n/g,' ').matchAll(/\(([^)]+)\)/g)].map(m => {
+      const parts = m[1].replace(/\.$/, '').split(',').map(s => s.trim());
+      return parts.length >= 2 ? parts[0] + ' ' + parts[1].replace(/\s+/g,'') : parts[0];
+    });
+    if (wosAuthors.length) authorList = wosAuthors;
+  }
+  if (!authorList.length) {
+    const pmLine = text.match(/([A-Z]\s+[A-Z][a-z]+(?:\s*,\s*[A-Z][A-Z]?\s+[A-Z][a-z]+)+)/);
+    if (pmLine) authorList = pmLine[1].split(',').map(s => s.trim()).filter(Boolean);
+  }
+
+  r['Name of all authors according to authorship order'] = authorList.join('; ');
+  r['First Author'] = authorList[0] || '';
+
+  // Corresponding author
+  const corrMatch = text.match(/[Cc]orrespond(?:ence|ing)[^\n]*\n([^\n]{5,100})/);
+  r['Corresponding Author'] = corrMatch ? corrMatch[1].trim() : '';
+
+  // Duke-NUS
+  r['Is Paper Affiliated to Duke-NUS?'] = /Duke[\s\-–]+NUS/i.test(text) ? 'Yes' : 'No';
+  r['Authorship'] = '';
+  r['SRP [list in alphabetical order within the cell]'] = '';
+
+  // Publication status
+  r['Publication Status'] = r['PMID'] ? 'Published' : (has('Epub ahead of print|Early Access') ? 'Epub ahead of print' : 'Published');
+
+  // Date/vol/issue/page
+  const wosVol = text.match(/Volume[:\s]+(\d+)/i);
+  const wosIssue = text.match(/Issue[:\s]+(\d+)/i);
+  const wosPublished = text.match(/Published\s+((?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s+\d{4})/i);
+  const articleNum = text.match(/Article\s+[Nn]umber[:\s]+([^\n\s]{3,15})/i);
+  const pgMatch = text.match(/\d{4}[^;]*;\d+[^:]*:([^\s.;]+)/);
+
+  let year = '', month = '', vol = '', issue = '', page = '';
+  if (wosPublished) {
+    const pts = wosPublished[1].trim().split(/\s+/);
+    month = capitalize(pts[0].toLowerCase().slice(0,3));
+    year = pts[1] || '';
+  }
+  if (!year) { const ym = text.match(/(\d{4})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i); if(ym){year=ym[1];month=month||capitalize(ym[2]);} }
+  vol = wosVol ? wosVol[1] : '';
+  issue = wosIssue ? wosIssue[1] : '';
+  page = articleNum ? articleNum[1] : (pgMatch ? pgMatch[1] : '');
+
+  r['Month'] = month;
+  const volIssue = vol + (issue ? `(${issue})` : '');
+  r['Year, Month Vol.(Issue): Page'] = [year, month, volIssue + (page ? ': ' + page : '')].filter(Boolean).join(' ');
+
+  // Document type
+  const typeMatch = text.match(/Document\s+Type\s*\n?([^\n]{3,30})/i);
+  const metaType = text.match(/^(Meta-Analysis|Systematic Review|Review|Original Article|Article|Case Report|Letter|Editorial|Comment)/im);
+  r['Type'] = typeMatch ? typeMatch[1].trim() : (metaType ? metaType[1].trim() : 'Article');
+
+  // Index
+  r['Index in PubMed? (Yes/No)'] = r['PMID'] ? 'Yes' : 'No';
+  r['Index in Web of Science? (Yes/No)'] = has('Web of Science|WOS:|woscc') ? 'Yes' : 'No';
+
+  // Singapore institutes
+  const sgMap = [
+    [/Duke[\s\-–]+NUS/i,'Duke-NUS'],
+    [/National University Hospital/i,'NUH'],
+    [/National University Cancer Institute/i,'NCIS'],
+    [/Yong Loo Lin School of Medicine/i,'NUS Medicine (YLL)'],
+    [/National University of Singapore/i,'NUS'],
+    [/Singapore General Hospital/i,'SGH'],
+    [/Changi General Hospital/i,'CGH'],
+    [/KK Women/i,'KKH'],
+    [/Tan Tock Seng/i,'TTSH'],
+    [/National Cancer Centre/i,'NCCS'],
+    [/Sengkang General/i,'SKH'],
+    [/Agency for Science.*Technology.*Research|A\*STAR/i,'A*STAR'],
+    [/Nanyang Technological University/i,'NTU'],
+    [/Singapore Gastric Cancer Consortium/i,'SGCC'],
+    [/Singapore Health Services|SingHealth/i,'SingHealth'],
+  ];
+  const shPat = [/Changi General Hospital/i,/Singapore General Hospital/i,/KK Women/i,/National Cancer Centre/i,/Sengkang General/i,/Tan Tock Seng/i];
+
+  const foundSG = sgMap.filter(([pat,label]) => pat.test(text) && label !== 'Duke-NUS').map(([,label]) => label);
+  const foundSH = ['Changi General Hospital','Singapore General Hospital','KK Women\'s & Children\'s Hospital','National Cancer Centre Singapore','Sengkang General Hospital','Tan Tock Seng Hospital'].filter((_,i) => shPat[i].test(text));
+
+  r['Collaborating Institutes in Singapore'] = foundSG.join(', ');
+  r['Collaborating SingHealth Institutes'] = foundSH.join(', ');
+
+  // International
+  r['International Collaborations (Yes/No)'] = has('University of Alberta|University of Toronto|University of Oxford|University of Cambridge|Harvard|Yale|Stanford|Johns Hopkins|Mayo Clinic|Memorial Sloan|University of Melbourne|University of Sydney|Peking University|Fudan University|Seoul National|University of Tokyo|Germany|France|Netherlands|Italy|Spain|Portugal|Switzerland|Austria|Belgium|Sweden|Norway|Denmark|Finland|Canada|Australia|United Kingdom|United States|USA|Brazil|India|Japan|Korea|China|Taiwan|Hong Kong') ? 'Yes' : 'No';
+
+  // Joint pubs
+  r['Joint pub with NUS'] = has('National University of Singapore|Yong Loo Lin') ? 'Yes' : 'No';
+  r['Joint pub with A*STAR'] = has('A\\*STAR|Agency for Science, Technology and Research') ? 'Yes' : 'No';
+  r['Joint pub with Duke Uni, Durham'] = has('Duke University,? Durham|Duke University Medical Center') ? 'Yes' : 'No';
+
+  // Remarks
+  const remarks = [];
+  if (has('co.first author|equal contribution|contributed equally')) remarks.push('Co-first authors');
+  if (has('open access|CC BY')) remarks.push('Open access');
+  const ea = text.match(/Early Access\s+((?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s+\d{4})/i);
+  if (ea) remarks.push('Early access: ' + ea[1]);
+  r['Remarks'] = remarks.join('; ');
+
+  // Fixed / formula fields
+  r['GB Mgt Report'] = '';
+  r['Last Checked Date'] = new Date().toISOString().split('T')[0];
+  r['Softfile Check'] = '';
+  r['File name'] = fileName;
+  r['Formula to check for match of pdf names'] = '';
+  r['in pubmed reg search'] = r['PMID'] ? 'https://pubmed.ncbi.nlm.nih.gov/' + r['PMID'] + '/' : '';
+  r['in WoS reg search'] = '';
+
+  return r;
+}
+
+function capitalize(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : ''; }
+
+// --- Render results table ---
+function renderResults() {
+  const area = document.getElementById('resultsArea');
+  const rows = Object.values(state.results);
+  if (!rows.length) { area.innerHTML = ''; return; }
+
+  let html = '<div class="results-wrap"><table><thead><tr><th>#</th>';
+  COLUMNS.forEach(c => { html += `<th>${escHtml(c)}</th>`; });
+  html += '</tr></thead><tbody>';
+
+  rows.forEach((row, i) => {
+    if (row._error) {
+      html += `<tr><td class="num">${i+1}</td><td colspan="${COLUMNS.length}" class="error-cell">⚠ ${escHtml(row._error)} — ${escHtml(row['File name']||'')}</td></tr>`;
+    } else {
+      html += `<tr><td class="num">${i+1}</td>`;
+      COLUMNS.forEach(c => { html += `<td>${escHtml(row[c]||'')}</td>`; });
+      html += '</tr>';
+    }
+  });
+  html += '</tbody></table></div>';
+  area.innerHTML = html;
+}
+
+// --- Export ---
+function buildCSV(rows) {
+  const header = COLUMNS.map(c => '"' + c.replace(/"/g,'""') + '"').join(',');
+  const lines = rows.map(row => {
+    if (row._error) return COLUMNS.map(c => c==='File name'?`"${(row['File name']||'').replace(/"/g,'""')}"`:'"ERROR: '+row._error.replace(/"/g,'""')+'"').join(',');
+    return COLUMNS.map(c => '"' + String(row[c]||'').replace(/"/g,'""') + '"').join(',');
+  });
+  return [header, ...lines].join('\n');
+}
+function exportCSV() {
+  const rows = Object.values(state.results);
+  if (!rows.length) { alert('No results yet.'); return; }
+  downloadCSV(buildCSV(rows), 'publications_metadata_all.csv');
+}
+function exportPartialCSV() {
+  const rows = Object.values(state.results).filter(r => !r._error);
+  if (!rows.length) { alert('No completed results yet.'); return; }
+  downloadCSV(buildCSV(rows), 'publications_metadata_done.csv');
+}
+function downloadCSV(csv, name) {
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = name; a.click();
+}
+
+// --- Clear ---
+function clearAll() {
+  if (!confirm('Clear all files and results? This cannot be undone.')) return;
+  state = { files:[], results:{}, batches:[], batchSize:100 };
+  fileMap = {};
+  localStorage.removeItem(STORAGE_KEY);
+  updateUI();
+}
+
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// Init UI from saved state
+updateUI();
+if (state.files.length > 0) {
+  document.getElementById('progressWrap').style.display = 'block';
+  updateProgress();
+  const msg = document.getElementById('autoSaveMsg');
+  msg.innerText = `↩ Resumed: ${state.files.filter(f=>f.status==='done').length} files already processed`;
+  msg.style.display = 'inline';
+  setTimeout(() => { msg.style.display='none'; msg.innerText='✓ Progress saved'; }, 4000);
+}
+</script>
+</body>
+</html>
